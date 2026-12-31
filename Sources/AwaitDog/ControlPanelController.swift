@@ -26,15 +26,15 @@ final class ControlPanelController: NSObject {
     override init() {
         panel = NSPanel(
             contentRect: NSRect(x: 0, y: 0, width: 340, height: 248),
-            styleMask: [.titled, .closable, .nonactivatingPanel],
+            styleMask: [.titled, .closable],
             backing: .buffered,
             defer: false
         )
         super.init()
 
         panel.title = "AwaitDog"
-        panel.isFloatingPanel = true
-        panel.level = .floating
+        panel.isFloatingPanel = false
+        panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
         panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
         panel.center()
@@ -158,7 +158,7 @@ final class ControlPanelController: NSObject {
         sep.boxType = .separator
         root.addSubview(sep)
 
-        let hint = NSTextField(labelWithString: "Stays in the menu bar when closed")
+        let hint = NSTextField(labelWithString: "Stays in Dock & menu bar when closed")
         hint.frame = NSRect(x: 18, y: 14, width: 204, height: 18)
         hint.font = .systemFont(ofSize: 11)
         hint.textColor = .tertiaryLabelColor

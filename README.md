@@ -4,7 +4,7 @@ A lightweight, native macOS menu bar keep-awake utility inspired by [RunCat](htt
 
 - **Animated Dog**: Runs in the menu bar at a speed proportional to real-time CPU usage while keep-awake is active; curls up and sleeps (`Zzz`) when inactive.
 - **Native IOKit Assertions**: Uses `IOPMAssertionCreateWithName` (`PreventUserIdleSystemSleep` / `PreventUserIdleDisplaySleep`) directly—no `caffeinate` child processes and zero leftover assertions on exit.
-- **Floating Control Panel**: Launching or reopening `AwaitDog.app` from Spotlight, Launchpad, or Finder opens a compact control card. Closing the panel keeps AwaitDog running in the menu bar.
+- **Dock & Menu Bar**: Appears in both the Dock (with Snoopy app icon) and the top system menu bar. Closing the control panel keeps AwaitDog running in the Dock and menu bar.
 - **CLI & URL Scheme Control**: Built for humans, scripts, and AI agents.
 
 ## Build & Install

@@ -1,7 +1,7 @@
 import AppKit
 import AwaitDogCore
 
-/// 向已在运行的 AwaitDog 实例发送单条 IPC 指令（用于二次打开 App 时唤醒已有实例的面板）。
+/// Send a `show` command to an already-running AwaitDog instance so reopening brings up its panel.
 func notifyRunningInstanceShow() {
     let path = socketPath()
     let fd = socket(AF_UNIX, SOCK_STREAM, 0)
@@ -50,17 +50,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        // 仅构建期导出 AppIcon 时直接完成并退出，不占菜单栏/socket
+        // Build-time AppIcon export mode: write iconset and exit immediately
         if let iconDir = ProcessInfo.processInfo.environment["AWAITDOG_EXPORT_APPICON"] {
             DogImageFactory.exportAppIconSet(to: iconDir)
             exit(0)
         }
 
-        NSApp.setActivationPolicy(.accessory)
         let isBackground = CommandLine.arguments.contains("--background")
+        let isExportOnly = ProcessInfo.processInfo.environment["AWAITDOG_EXPORT_FRAMES"] != nil
+
+        // Show in both Dock and top system menu bar
+        NSApp.setActivationPolicy(isExportOnly ? .prohibited : .regular)
 
         guard server.start() else {
-            // 已有实例在运行：若是用户双击/Spotlight 打开，唤醒已有实例弹出控制面板
             if !isBackground {
                 notifyRunningInstanceShow()
             }
@@ -68,9 +70,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
 
+        setupMainMenu()
+
         let ctrl = StatusItemController()
         self.controller = ctrl
-        let isExportOnly = ProcessInfo.processInfo.environment["AWAITDOG_EXPORT_FRAMES"] != nil
         ctrl.start(showPanelOnLaunch: !isBackground && !isExportOnly)
 
         if !pendingURLs.isEmpty {
@@ -81,9 +84,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        // 用户在 Finder / Spotlight / Launchpad 再次点开 App 时立即弹出控制面板
+        // Clicking the Dock icon or reopening from Spotlight/Finder brings up the control panel
         controller?.showPanel()
         return true
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        // Closing the control panel keeps AwaitDog running in Dock & menu bar
+        false
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -91,8 +99,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         server.stop()
     }
 
+    // MARK: - Standard App Main Menu (supports Cmd+Q, Cmd+W, Cmd+H, Dock focus)
+
+    private func setupMainMenu() {
+        let mainMenu = NSMenu()
+
+        let appMenuItem = NSMenuItem()
+        mainMenu.addItem(appMenuItem)
+        let appMenu = NSMenu(title: "AwaitDog")
+        appMenu.addItem(withTitle: "Show Control Panel", action: #selector(menuShowPanel), keyEquivalent: "")
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "Hide AwaitDog", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "Quit AwaitDog", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        for item in appMenu.items where item.action == #selector(menuShowPanel) {
+            item.target = self
+        }
+        appMenuItem.submenu = appMenu
+
+        let windowMenuItem = NSMenuItem()
+        mainMenu.addItem(windowMenuItem)
+        let windowMenu = NSMenu(title: "Window")
+        windowMenu.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        windowMenuItem.submenu = windowMenu
+
+        NSApp.mainMenu = mainMenu
+    }
+
+    @objc private func menuShowPanel() {
+        controller?.showPanel()
+    }
+
     // URL Scheme: awaitdog://on?duration=2h | awaitdog://off | awaitdog://toggle | awaitdog://show | awaitdog://quit
-    // 兼容旧品牌别名 awakecat://
+    // Legacy alias: awakecat://
     func application(_ application: NSApplication, open urls: [URL]) {
         guard controller != nil else {
             pendingURLs.append(contentsOf: urls)
