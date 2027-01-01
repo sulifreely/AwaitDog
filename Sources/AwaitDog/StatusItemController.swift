@@ -1,11 +1,11 @@
 import AppKit
 import AwaitDogCore
 
-/// Coordinates menu bar status item, keep-awake state machine, animation, menu, and control panel.
+/// Coordinates menu bar status item, keep-awake state machine, animation, live telemetry, menu, and control panel.
 final class StatusItemController: NSObject, NSMenuDelegate {
     private let statusItem: NSStatusItem
     private let power = PowerAssertionManager()
-    private let cpuMonitor = CPUMonitor()
+    private let systemMonitor = SystemMonitor()
     private let panelController = ControlPanelController()
 
     private(set) var active = false
@@ -13,7 +13,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     private var expiresAt: Date?
     private var expiryTimer: Timer?
 
-    private var cpuTimer: Timer?
+    private var sampleTimer: Timer?
     private var animTimer: Timer?
     private var frameIndex = 0
     private let runningFrames = DogImageFactory.runningFrames()
@@ -50,14 +50,14 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     }
 
     func start(showPanelOnLaunch: Bool) {
-        cpuMonitor.sample() // establish initial baseline
+        systemMonitor.prime()
         let t = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
             guard let self else { return }
-            self.cpuMonitor.sample()
+            self.systemMonitor.sample()
             self.updateUI()
         }
         RunLoop.main.add(t, forMode: .common)
-        cpuTimer = t
+        sampleTimer = t
 
         updateUI()
         scheduleNextFrame(immediate: true)
@@ -69,6 +69,14 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         if showPanelOnLaunch {
             showPanel()
         }
+        if let panelOut = ProcessInfo.processInfo.environment["AWAITDOG_EXPORT_PANEL"] {
+            // Collect several real samples first so the live curves are clearly visible in the snapshot
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3.2) { [weak self] in
+                guard let self else { return }
+                self.updateUI()
+                self.panelController.exportSnapshot(to: panelOut)
+            }
+        }
     }
 
     func showPanel() {
@@ -78,7 +86,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
     func shutdown() {
         expiryTimer?.invalidate()
-        cpuTimer?.invalidate()
+        sampleTimer?.invalidate()
         animTimer?.invalidate()
         power.release()
     }
@@ -112,12 +120,18 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     }
 
     func snapshot(ok: Bool, message: String? = nil) -> AwakeStatus {
-        AwakeStatus(
+        let s = systemMonitor.snapshot
+        func round1(_ v: Double) -> Double { (v * 10).rounded() / 10 }
+        return AwakeStatus(
             ok: ok,
             active: active,
             mode: mode,
             remainingSeconds: remainingSeconds,
-            cpuPercent: (cpuMonitor.cpuPercent * 10).rounded() / 10,
+            cpuPercent: round1(s.cpuPercent),
+            gpuPercent: round1(s.gpuPercent),
+            memoryPercent: round1(s.memoryPercent),
+            memoryUsedGB: round1(s.memoryUsedGB),
+            memoryTotalGB: round1(s.memoryTotalGB),
             version: awaitDogVersion,
             message: message
         )
@@ -172,7 +186,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
     private func scheduleNextFrame(immediate: Bool) {
         animTimer?.invalidate()
-        let interval = active ? CPUSpeed.frameInterval(cpuPercent: cpuMonitor.cpuPercent) : 0.5
+        let interval = active ? CPUSpeed.frameInterval(cpuPercent: systemMonitor.snapshot.cpuPercent) : 0.5
         let delay = immediate ? 0.0 : interval
         let t = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
             guard let self else { return }
@@ -190,25 +204,29 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     }
 
     private func updateUI() {
-        let cpu = Int(cpuMonitor.cpuPercent.rounded())
+        let s = systemMonitor.snapshot
+        let cpu = Int(s.cpuPercent.rounded())
+        let gpu = Int(s.gpuPercent.rounded())
+        let mem = Int(s.memoryPercent.rounded())
         let remText = remainingSeconds.map(formatRemaining)
 
         if let button = statusItem.button {
+            let stats = "CPU \(cpu)% · GPU \(gpu)% · MEM \(mem)%"
             if active {
                 if let remText {
-                    button.toolTip = "AwaitDog: Awake · \(remText) left · CPU \(cpu)%"
+                    button.toolTip = "AwaitDog: Awake · \(remText) left · \(stats)"
                 } else {
-                    button.toolTip = "AwaitDog: Awake · CPU \(cpu)%"
+                    button.toolTip = "AwaitDog: Awake · \(stats)"
                 }
             } else {
-                button.toolTip = "AwaitDog: Sleeping · CPU \(cpu)%"
+                button.toolTip = "AwaitDog: Sleeping · \(stats)"
             }
         }
         panelController.update(
             active: active,
             mode: mode,
             remainingText: remText,
-            cpuPercent: cpuMonitor.cpuPercent,
+            monitor: systemMonitor,
             frameIndex: frameIndex
         )
     }
@@ -232,8 +250,18 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         } else {
             title = "😴 Sleeping (Inactive)"
         }
+        let s = systemMonitor.snapshot
         menu.addItem(NSMenuItem(title: title, action: nil, keyEquivalent: ""))
-        menu.addItem(NSMenuItem(title: "CPU Usage: \(Int(cpuMonitor.cpuPercent.rounded()))%", action: nil, keyEquivalent: ""))
+        menu.addItem(NSMenuItem(
+            title: String(format: "CPU %.0f%% · GPU %.0f%%", s.cpuPercent, s.gpuPercent),
+            action: nil,
+            keyEquivalent: ""
+        ))
+        menu.addItem(NSMenuItem(
+            title: String(format: "Memory %.0f%% (%.1f / %.0f GB)", s.memoryPercent, s.memoryUsedGB, s.memoryTotalGB),
+            action: nil,
+            keyEquivalent: ""
+        ))
         menu.addItem(.separator())
 
         menu.addItem(item("Keep Awake (Indefinite)", action: #selector(menuEnableForever), state: active && expiresAt == nil))

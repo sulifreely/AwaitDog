@@ -1,9 +1,9 @@
 import Foundation
 
-/// AwaitDog 版本号（GUI 与 CLI 共用）。
-public let awaitDogVersion = "1.0.0"
+/// Shared version string for AwaitDog GUI and CLI.
+public let awaitDogVersion = "1.1.0"
 
-/// 保活模式：持有哪类 IOKit 电源断言。
+/// Keep-awake assertion mode.
 public enum AwakeMode: String, Codable, Equatable, CaseIterable {
     case both
     case systemOnly = "system"
@@ -18,15 +18,15 @@ public enum AwakeMode: String, Codable, Equatable, CaseIterable {
     }
 }
 
-/// IPC / URL / CLI 共用的指令种类。
+/// IPC / URL / CLI command kinds.
 public enum AwakeCommandKind: String, Codable, Equatable {
     case on, off, toggle, status, quit, ping, show
 }
 
-/// 一行 JSON 指令（CLI/URL → App）。
+/// Single-line JSON command (CLI/URL -> App).
 public struct AwakeCommand: Codable, Equatable {
     public var command: AwakeCommandKind
-    /// 保活时长（秒）；nil 表示无限期（或该指令不涉及）。
+    /// Duration in seconds; nil means indefinite (or not applicable).
     public var durationSeconds: Int?
     public var mode: AwakeMode
 
@@ -55,20 +55,28 @@ public struct AwakeCommand: Codable, Equatable {
     }
 }
 
-/// App 回给 CLI 的一行 JSON 状态。
+/// Single-line JSON status reply (App -> CLI).
 public struct AwakeStatus: Codable, Equatable {
     public var ok: Bool
     public var active: Bool
     public var mode: AwakeMode
-    /// 保活剩余秒数；nil 表示无限期或未保活。
+    /// Remaining keep-awake seconds; nil if indefinite or inactive.
     public var remainingSeconds: Int?
     public var cpuPercent: Double
+    public var gpuPercent: Double
+    public var memoryPercent: Double
+    public var memoryUsedGB: Double
+    public var memoryTotalGB: Double
     public var version: String
     public var message: String?
 
     public init(
         ok: Bool, active: Bool, mode: AwakeMode,
         remainingSeconds: Int?, cpuPercent: Double,
+        gpuPercent: Double = 0,
+        memoryPercent: Double = 0,
+        memoryUsedGB: Double = 0,
+        memoryTotalGB: Double = 0,
         version: String = awaitDogVersion, message: String? = nil
     ) {
         self.ok = ok
@@ -76,6 +84,10 @@ public struct AwakeStatus: Codable, Equatable {
         self.mode = mode
         self.remainingSeconds = remainingSeconds
         self.cpuPercent = cpuPercent
+        self.gpuPercent = gpuPercent
+        self.memoryPercent = memoryPercent
+        self.memoryUsedGB = memoryUsedGB
+        self.memoryTotalGB = memoryTotalGB
         self.version = version
         self.message = message
     }
@@ -87,6 +99,10 @@ public struct AwakeStatus: Codable, Equatable {
         self.mode = try c.decodeIfPresent(AwakeMode.self, forKey: .mode) ?? .both
         self.remainingSeconds = try c.decodeIfPresent(Int.self, forKey: .remainingSeconds)
         self.cpuPercent = try c.decodeIfPresent(Double.self, forKey: .cpuPercent) ?? 0
+        self.gpuPercent = try c.decodeIfPresent(Double.self, forKey: .gpuPercent) ?? 0
+        self.memoryPercent = try c.decodeIfPresent(Double.self, forKey: .memoryPercent) ?? 0
+        self.memoryUsedGB = try c.decodeIfPresent(Double.self, forKey: .memoryUsedGB) ?? 0
+        self.memoryTotalGB = try c.decodeIfPresent(Double.self, forKey: .memoryTotalGB) ?? 0
         self.version = try c.decodeIfPresent(String.self, forKey: .version) ?? awaitDogVersion
         self.message = try c.decodeIfPresent(String.self, forKey: .message)
     }
@@ -98,22 +114,54 @@ public struct AwakeStatus: Codable, Equatable {
         try c.encode(mode, forKey: .mode)
         try c.encodeIfPresent(remainingSeconds, forKey: .remainingSeconds)
         try c.encode(cpuPercent, forKey: .cpuPercent)
+        try c.encode(gpuPercent, forKey: .gpuPercent)
+        try c.encode(memoryPercent, forKey: .memoryPercent)
+        try c.encode(memoryUsedGB, forKey: .memoryUsedGB)
+        try c.encode(memoryTotalGB, forKey: .memoryTotalGB)
         try c.encode(version, forKey: .version)
         try c.encodeIfPresent(message, forKey: .message)
     }
 
     enum CodingKeys: String, CodingKey {
-        case ok, active, mode, remainingSeconds, cpuPercent, version, message
+        case ok, active, mode, remainingSeconds
+        case cpuPercent, gpuPercent, memoryPercent, memoryUsedGB, memoryTotalGB
+        case version, message
     }
 }
 
-/// 时长字符串解析：`2h` / `30m` / `90s` / `3600` / `1h30m` / `1.5h` / `2h15m10s`。
+/// Fixed-capacity ring buffer for 0...100% live telemetry history.
+public struct MetricRingBuffer: Equatable {
+    public let capacity: Int
+    public private(set) var values: [Double] = []
+
+    public init(capacity: Int = 60) {
+        self.capacity = max(1, capacity)
+        self.values.reserveCapacity(self.capacity)
+    }
+
+    public mutating func append(_ raw: Double) {
+        let clamped = raw.isFinite ? min(100.0, max(0.0, raw)) : 0.0
+        if values.count >= capacity {
+            values.removeFirst(values.count - capacity + 1)
+        }
+        values.append(clamped)
+    }
+
+    public var latest: Double {
+        values.last ?? 0.0
+    }
+
+    public var peak: Double {
+        values.max() ?? 0.0
+    }
+}
+
+/// Parse duration strings: `2h`, `30m`, `90s`, `3600`, `1h30m`, `1.5h`, `2h15m10s`.
 public enum DurationParser {
     public static func parse(_ raw: String) -> TimeInterval? {
         let s = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !s.isEmpty, !s.hasPrefix("-") else { return nil }
 
-        // 纯数字 = 秒
         if let v = Double(s), v > 0, v.isFinite {
             return v
         }
@@ -123,7 +171,6 @@ public enum DurationParser {
         var i = s.startIndex
 
         while i < s.endIndex {
-            // 读取数字部分
             var numStr = ""
             var sawDot = false
             while i < s.endIndex {
@@ -139,7 +186,7 @@ public enum DurationParser {
                 i = s.index(after: i)
             }
             guard !numStr.isEmpty, let value = Double(numStr) else { return nil }
-            guard i < s.endIndex else { return nil } // 只有数字但前面已解析失败/纯数字已处理
+            guard i < s.endIndex else { return nil }
 
             let unit = s[i]
             let multiplier: TimeInterval
@@ -160,7 +207,7 @@ public enum DurationParser {
     }
 }
 
-/// RunCat 式变速：CPU 越高，动画帧间隔越短（狗跑得越快）。
+/// RunCat-style speed mapping: higher CPU -> shorter animation frame interval.
 public enum CPUSpeed {
     public static let minInterval: TimeInterval = 0.06
     public static let maxInterval: TimeInterval = 0.34
@@ -171,7 +218,7 @@ public enum CPUSpeed {
     }
 }
 
-/// 本地 IPC socket 路径（每用户一份）。
+/// Per-user local Unix socket path.
 public func socketPath(uid: uid_t = getuid()) -> String {
     "/tmp/awaitdog-\(uid).sock"
 }

@@ -3,6 +3,7 @@
 A lightweight, native macOS menu bar keep-awake utility inspired by [RunCat](https://github.com/Kyome22/RunCat).
 
 - **Animated Dog**: Runs in the menu bar at a speed proportional to real-time CPU usage while keep-awake is active; curls up and sleeps (`Zzz`) when inactive.
+- **Live System Monitor**: Real-time **CPU**, **GPU** (Apple Silicon `IOAccelerator`, no root required), and **Memory** usage displayed with numeric readouts and 60-second scrolling curves inside the control panel, plus live readouts in the menu bar and CLI (`--json`).
 - **Native IOKit Assertions**: Uses `IOPMAssertionCreateWithName` (`PreventUserIdleSystemSleep` / `PreventUserIdleDisplaySleep`) directly—no `caffeinate` child processes and zero leftover assertions on exit.
 - **Dock & Menu Bar**: Appears in both the Dock (with Snoopy app icon) and the top system menu bar. Closing the control panel keeps AwaitDog running in the Dock and menu bar.
 - **CLI & URL Scheme Control**: Built for humans, scripts, and AI agents.

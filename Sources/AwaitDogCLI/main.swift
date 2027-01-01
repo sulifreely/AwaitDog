@@ -139,13 +139,19 @@ func formatRemaining(_ seconds: Int) -> String {
 
 func humanStatus(_ status: AwakeStatus) -> String {
     let cpu = Int(status.cpuPercent.rounded())
+    let gpu = Int(status.gpuPercent.rounded())
+    let mem = Int(status.memoryPercent.rounded())
+    let memDetail = status.memoryTotalGB > 0
+        ? String(format: " (%.1f/%.0f GB)", status.memoryUsedGB, status.memoryTotalGB)
+        : ""
+    let metrics = "CPU \(cpu)% · GPU \(gpu)% · MEM \(mem)%\(memDetail)"
     if status.active {
         if let remaining = status.remainingSeconds {
-            return "🐶 AwaitDog: Awake (\(status.mode.displayName)) · \(formatRemaining(remaining)) left · CPU \(cpu)%"
+            return "🐶 AwaitDog: Awake (\(status.mode.displayName)) · \(formatRemaining(remaining)) left · \(metrics)"
         }
-        return "🐶 AwaitDog: Awake (\(status.mode.displayName), indefinite) · CPU \(cpu)%"
+        return "🐶 AwaitDog: Awake (\(status.mode.displayName), indefinite) · \(metrics)"
     }
-    return "😴 AwaitDog: Sleeping · CPU \(cpu)%"
+    return "😴 AwaitDog: Sleeping · \(metrics)"
 }
 
 func printStatus(_ status: AwakeStatus, json: Bool) {

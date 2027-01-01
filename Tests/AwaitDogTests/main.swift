@@ -37,6 +37,21 @@ check(approx(CPUSpeed.frameInterval(cpuPercent: 50), 0.20), "interval cpu50 -> 0
 check(approx(CPUSpeed.frameInterval(cpuPercent: -10), 0.34), "interval cpu-10 clamped")
 check(approx(CPUSpeed.frameInterval(cpuPercent: 250), 0.06), "interval cpu250 clamped")
 
+// MARK: - MetricRingBuffer
+
+var ring = MetricRingBuffer(capacity: 3)
+check(ring.values.isEmpty && ring.latest == 0 && ring.peak == 0, "ring empty defaults")
+ring.append(-5)
+ring.append(42.5)
+ring.append(150)
+check(ring.values == [0, 42.5, 100], "ring clamps values to 0...100")
+check(ring.latest == 100 && ring.peak == 100, "ring latest and peak")
+ring.append(25)
+check(ring.values == [42.5, 100, 25], "ring evicts oldest past capacity")
+check(ring.latest == 25 && ring.peak == 100, "ring latest updates after eviction")
+ring.append(.nan)
+check(ring.latest == 0, "ring sanitizes NaN to 0")
+
 // MARK: - Codable round trip
 
 let cmd = AwakeCommand(command: .on, durationSeconds: 7200, mode: .both)
@@ -50,16 +65,27 @@ if let data = try? JSONEncoder().encode(cmd),
 let status = AwakeStatus(
     ok: true, active: true, mode: .both,
     remainingSeconds: 7190, cpuPercent: 23.5,
-    version: "1.0.0", message: nil
+    gpuPercent: 41.2, memoryPercent: 52.8,
+    memoryUsedGB: 33.8, memoryTotalGB: 64.0,
+    version: "1.1.0", message: nil
 )
 if let data = try? JSONEncoder().encode(status),
    let back = try? JSONDecoder().decode(AwakeStatus.self, from: data) {
-    check(back == status, "AwakeStatus codable round trip")
+    check(back == status, "AwakeStatus codable round trip with GPU & Memory")
 } else {
-    check(false, "AwakeStatus codable round trip")
+    check(false, "AwakeStatus codable round trip with GPU & Memory")
 }
 
-// partial JSON: missing optional fields must still decode
+// Backward compatibility: older status JSON without GPU/Memory fields still decodes
+let legacyStatus = #"{"ok":true,"active":false,"mode":"both","cpuPercent":12.3,"version":"1.0.0"}"#
+if let s = try? JSONDecoder().decode(AwakeStatus.self, from: Data(legacyStatus.utf8)) {
+    check(s.cpuPercent == 12.3 && s.gpuPercent == 0 && s.memoryPercent == 0,
+          "AwakeStatus legacy JSON compatibility")
+} else {
+    check(false, "AwakeStatus legacy JSON compatibility")
+}
+
+// Partial command JSON
 let partial = #"{"command":"off"}"#
 if let c = try? JSONDecoder().decode(AwakeCommand.self, from: Data(partial.utf8)) {
     check(c.command == .off && c.durationSeconds == nil && c.mode == .both,
