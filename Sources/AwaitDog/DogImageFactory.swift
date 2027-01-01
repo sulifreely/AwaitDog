@@ -98,10 +98,10 @@ enum DogImageFactory {
 
         circle.addClip()
 
-        let scale = (badgeRect.width * 0.79) / 100.0
+        let scale = (badgeRect.width * 0.76) / 100.0
         let xf = NSAffineTransform()
-        xf.translateX(by: rect.midX - 50.0 * scale - 1.2 * scale,
-                      yBy: rect.midY - 50.0 * scale - 2.0 * scale)
+        xf.translateX(by: rect.midX - 50.0 * scale - 1.0 * scale,
+                      yBy: rect.midY - 50.0 * scale - 2.6 * scale)
         xf.scale(by: scale)
         xf.concat()
 
@@ -150,8 +150,8 @@ enum DogImageFactory {
             drawSleepingSnoopy(in: ctx, breathPhase: 1.5, zCycle: nil, templateMode: true)
         }, to: URL(fileURLWithPath: directory).appendingPathComponent("sleep.png"))
 
-        // Hero stride pose (near leg driving forward, contralateral near arm pulling back)
-        savePNG(renderPreviewCard(active: true, phase: 0.15),
+        // Hero spirited stride pose (airborne spring apex: near leg kicking proudly forward, contralateral arms driving, chin lifted!)
+        savePNG(renderPreviewCard(active: true, phase: 5.68),
                 to: URL(fileURLWithPath: directory).appendingPathComponent("dog-run-preview.png"))
         savePNG(renderPreviewCard(active: false, phase: 2.2),
                 to: URL(fileURLWithPath: directory).appendingPathComponent("dog-sleep-preview.png"))
@@ -180,7 +180,7 @@ enum DogImageFactory {
         }
     }
 
-    // MARK: - Biomechanical 3/4 Running Snoopy (100×100 space, facing left, ground at y = 5.5)
+    // MARK: - Biomechanical 3/4 Running Snoopy (100×100 space, facing left, ground at y = 4.6)
 
     private static func drawRunningSnoopy(
         in ctx: NSGraphicsContext,
@@ -190,26 +190,26 @@ enum DogImageFactory {
         templateMode: Bool
     ) {
         let speed = min(1.0, max(0.0, speedRatio))
-        let groundY: CGFloat = 5.5
+        let groundY: CGFloat = 4.6
 
-        // Two vertical bounces per full 2-step stride cycle:
-        // Contact near p = 0, π -> Down/Load (lowest) near 0.22π, 1.22π -> Push-off/Flight apex near 0.72π, 1.72π
+        // Buoyant two-step vertical spring cycle:
+        // Contact near p = 0, π -> Down/Load near 0.22π, 1.22π -> Exuberant Flight Apex near 0.72π, 1.72π
         let comWave = CGFloat(sin(phase * 2.0 - 0.92 * Double.pi)) // -1 at Down/Load, +1 at Flight apex
         let lift = max(0, comWave)
         let squash = max(0, -comWave)
-        let bob = comWave * (2.6 + CGFloat(speed) * 1.4)
+        let bob = comWave * (3.6 + CGFloat(speed) * 1.9) + 1.0
 
-        // Subtle torso squash-and-stretch (volume-preserving)
-        let torsoScaleY: CGFloat = 1.0 + (lift - squash) * 0.032
+        // Livelier volume-preserving squash & stretch for spirited bounce
+        let torsoScaleY: CGFloat = 1.0 + (lift - squash) * 0.048
         let torsoScaleX: CGFloat = 1.0 / sqrt(torsoScaleY)
 
         // Subtle pelvic/shoulder counter-rotation along the gait cycle
         let strideCos = CGFloat(cos(phase))
 
-        // Secondary follow-through: ears & tail trail head/hip bounce with inertial delay
-        let earWhip1 = CGFloat(sin(phase - 0.65)) * (3.0 + CGFloat(speed) * 2.2)
-        let earWhip2 = CGFloat(sin(phase * 2.0 - 1.15)) * (2.0 + CGFloat(speed) * 1.0)
-        let tailWave = CGFloat(sin(phase - 0.45)) * 3.8
+        // Secondary follow-through: exuberant streaming ears & perked-up tail
+        let earWhip1 = CGFloat(sin(phase - 0.65)) * (3.8 + CGFloat(speed) * 2.4)
+        let earWhip2 = CGFloat(sin(phase * 2.0 - 1.15)) * (2.4 + CGFloat(speed) * 1.2)
+        let tailWave = CGFloat(sin(phase - 0.45)) * 4.8
 
         let strokeW: CGFloat = templateMode ? 5.2 : 2.85
         let detailW: CGFloat = templateMode ? 3.5 : 1.75
@@ -293,32 +293,32 @@ enum DogImageFactory {
             let hipY: CGFloat = (isNear ? 28.5 : 29.8) + bob * 0.65
             let hip = NSPoint(x: hipX, y: hipY)
 
-            // D-shaped running foot trajectory:
-            // - Stance (sp >= 0): sweeps backward (left -> right) near ground plane, heel lifts on late push-off
-            // - Swing  (sp < 0): high arched knee-drive recovery forward (right -> left)
-            let strideAmp: CGFloat = (13.8 + CGFloat(speed) * 4.2) * depthScale
-            let footCenterX = (isNear ? 55.5 : 51.0) - cp * strideAmp
+            // D-shaped spirited running foot trajectory:
+            // - Stance (sp >= 0): athletic backward push-off along ground plane
+            // - Swing  (sp < 0): high buoyant knee-drive recovery forward
+            let strideAmp: CGFloat = (16.8 + CGFloat(speed) * 4.8) * depthScale
+            let footCenterX = (isNear ? 55.0 : 51.0) - cp * strideAmp
 
             let footHalfH: CGFloat = 6.2 * depthScale
-            let baseAnkleY = groundY + footHalfH + (isNear ? 0.0 : 1.6) // far foot slightly higher on ground plane (3/4 perspective!)
+            let baseAnkleY = groundY + footHalfH + (isNear ? 0.0 : 1.6)
 
             let footLift: CGFloat
             if sp < 0 {
-                // Airborne recovery arc: high clearance peaking mid-swing
-                let swingT = -sp // 0 .. 1
-                footLift = pow(swingT, 0.78) * (9.5 + CGFloat(speed) * 3.0) * depthScale
+                // High buoyant recovery arc peaking mid-swing
+                let swingT = -sp
+                footLift = pow(swingT, 0.72) * (12.4 + CGFloat(speed) * 3.4) * depthScale
             } else {
-                // Ground stance: planted low, then heel rolls up cleanly on push-off as cp -> -1
-                let pushLift = pow(max(0, -cp), 2.1) * 4.8 * depthScale
-                let strikeLift = pow(max(0, cp), 2.6) * 2.4 * depthScale
+                // Energetic stance -> strong toe push-off lift
+                let pushLift = pow(max(0, -cp), 1.9) * 6.2 * depthScale
+                let strikeLift = pow(max(0, cp), 2.2) * 3.6 * depthScale
                 footLift = pushLift + strikeLift
             }
-            let ankleY = max(baseAnkleY, baseAnkleY + footLift + lift * 2.0 * depthScale)
+            let ankleY = max(baseAnkleY, baseAnkleY + footLift + lift * 3.4 * depthScale)
             let ankle = NSPoint(x: footCenterX, y: ankleY)
 
             // 2-bone analytical knee IK
-            let thighLen: CGFloat = 11.2 * depthScale
-            let shinLen: CGFloat = 10.6 * depthScale
+            let thighLen: CGFloat = 11.8 * depthScale
+            let shinLen: CGFloat = 11.2 * depthScale
             let knee = solveKnee(hip: hip, ankle: ankle, thighLen: thighLen, shinLen: shinLen)
 
             // Draw continuous anatomical upper/lower leg silhouette (hip -> knee -> ankle)
@@ -445,20 +445,20 @@ enum DogImageFactory {
                 y: (isNear ? 40.2 : 40.0) + bob * 0.72
             )
 
-            // TRUE contralateral swing:
-            // ca = +1 (forward pump) -> positive angle -> elbow moves LEFT (-x)
-            // ca = -1 (back drive)   -> negative angle -> elbow moves RIGHT (+x)
-            let upperSwingRad = -0.06 + ca * (0.62 + CGFloat(speed) * 0.16)
-            let upperLen: CGFloat = 10.2 * depthScale
+            // TRUE contralateral spirited arm pump:
+            // ca = +1 (forward pump) -> positive angle -> elbow drives briskly LEFT (-x), paw lifts cheerfully high
+            // ca = -1 (back drive)   -> negative angle -> elbow punches boldly RIGHT (+x) behind hip
+            let upperSwingRad = -0.05 + ca * (0.88 + CGFloat(speed) * 0.20)
+            let upperLen: CGFloat = 10.6 * depthScale
             let elbow = NSPoint(
                 x: shoulder.x - sin(upperSwingRad) * upperLen,
                 y: shoulder.y - cos(upperSwingRad) * upperLen
             )
 
-            // Runner's elbow stays authentically bent (~85°–105° forward toward left)
-            let elbowFlexRad: CGFloat = 1.46 + max(0, ca) * 0.24
+            // Energetic runner's elbow bend (~85°–105° forward toward left)
+            let elbowFlexRad: CGFloat = 1.54 + max(0, ca) * 0.26
             let foreAngleRad = upperSwingRad + elbowFlexRad
-            let foreLen: CGFloat = 9.4 * depthScale
+            let foreLen: CGFloat = 9.8 * depthScale
             let paw = NSPoint(
                 x: elbow.x - sin(foreAngleRad) * foreLen,
                 y: elbow.y - cos(foreAngleRad) * foreLen
@@ -525,9 +525,9 @@ enum DogImageFactory {
             }
         }
 
-        // Apply authentic forward sprint lean around pelvis pivot
+        // Apply buoyant, proud sprint lean around pelvis pivot
         ctx.saveGraphicsState()
-        let leanDeg = CGFloat(3.5 + speed * 5.5) + comWave * 1.4
+        let leanDeg = CGFloat(2.5 + speed * 4.5) + comWave * 1.6
         let pivot = NSPoint(x: 56, y: 26)
         let leanXf = NSAffineTransform()
         leanXf.translateX(by: pivot.x, yBy: pivot.y)
@@ -543,13 +543,13 @@ enum DogImageFactory {
         // 2. Far arm (contralateral to far leg -> phaseOffset = 0, pumping opposite to near arm!)
         drawArm(phaseOffset: 0.0, isNear: false)
 
-        // 3. Pointed tail behind hip (lags behind stride)
+        // 3. Perky uplifted tail behind hip (lags behind stride with spirited bounce)
         let tail = NSBezierPath()
-        tail.move(to: NSPoint(x: 68.5, y: 31.0 + bob * 0.55))
-        tail.curve(to: NSPoint(x: 78.5 + tailWave * 0.75, y: 44.5 + bob * 0.55 + tailWave * 0.35),
-                   controlPoint1: NSPoint(x: 72.5, y: 35.5 + bob * 0.55),
-                   controlPoint2: NSPoint(x: 76.0 + tailWave * 0.5, y: 40.5 + bob * 0.55))
-        tail.line(to: NSPoint(x: 72.5, y: 27.5 + bob * 0.55))
+        tail.move(to: NSPoint(x: 68.5, y: 31.5 + bob * 0.55))
+        tail.curve(to: NSPoint(x: 80.5 + tailWave * 0.85, y: 47.5 + bob * 0.6 + tailWave * 0.45),
+                   controlPoint1: NSPoint(x: 73.0, y: 36.8 + bob * 0.55),
+                   controlPoint2: NSPoint(x: 77.5 + tailWave * 0.55, y: 42.8 + bob * 0.58))
+        tail.line(to: NSPoint(x: 72.5, y: 27.8 + bob * 0.55))
         tail.close()
         fillAndStroke(tail, lineWidth: templateMode ? 4.4 : 2.5)
 
@@ -604,10 +604,10 @@ enum DogImageFactory {
         collar.lineCapStyle = .round
         collar.stroke()
 
-        // 8. Head assembly with anatomical gaze stabilization (counter-rotates ~40% of torso lean so eyes look forward!)
+        // 8. Head assembly: proud chin-up / spirited skyward lift! (clockwise negative deg lifts left-facing snout upward)
         ctx.saveGraphicsState()
         let neckPivot = NSPoint(x: 52.0, y: 46.0 + bob * 0.85)
-        let headCounterDeg = -leanDeg * 0.42 + CGFloat(sin(phase * 2.0 - 0.5)) * 0.8
+        let headCounterDeg = -leanDeg - (5.0 + lift * 4.5 + CGFloat(speed) * 2.0) + CGFloat(sin(phase * 2.0 - 0.5)) * 1.1
         let headXf = NSAffineTransform()
         headXf.translateX(by: neckPivot.x, yBy: neckPivot.y)
         headXf.rotate(byDegrees: headCounterDeg)
@@ -1098,7 +1098,7 @@ enum DogImageFactory {
             xf.translateX(by: s * 0.5 - 50.0 * scale - 1.0 * scale, yBy: s * 0.5 - 50.0 * scale - 1.5 * scale)
             xf.scale(by: scale)
             xf.concat()
-            drawRunningSnoopy(in: ctx, phase: 0.15, speedRatio: 0.55, blinkProgress: 0, templateMode: false)
+            drawRunningSnoopy(in: ctx, phase: 5.68, speedRatio: 0.62, blinkProgress: 0, templateMode: false)
         }
     }
 
