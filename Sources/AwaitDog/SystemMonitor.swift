@@ -11,21 +11,35 @@ struct SystemSnapshot {
     var memoryTotalGB: Double = 0
 }
 
-/// Samples CPU (Mach host_processor_info), GPU (IOKit IOAccelerator PerformanceStatistics),
-/// and Memory (Mach host_statistics64) once per second, maintaining 60-second ring histories.
+/// High-frequency (4 Hz) native system telemetry sampler with 60-second ring histories (240 points).
+/// - CPU: Mach host_processor_info
+/// - GPU: IOKit IOAccelerator PerformanceStatistics (rootless on Apple Silicon)
+/// - Memory: Mach host_statistics64
 final class SystemMonitor {
+    static let sampleInterval: TimeInterval = 0.25
+    static let historyCapacity: Int = 240 // 60 seconds @ 4 Hz
+
     private let cpuMonitor = CPUMonitor()
+    private var hasSmoothed = false
+    private var smoothCPU: Double = 0
+    private var smoothGPU: Double = 0
 
     private(set) var snapshot = SystemSnapshot()
-    private(set) var cpuHistory = MetricRingBuffer(capacity: 60)
-    private(set) var gpuHistory = MetricRingBuffer(capacity: 60)
-    private(set) var memoryHistory = MetricRingBuffer(capacity: 60)
+    private(set) var lastSampleTime: CFAbsoluteTime = CFAbsoluteTimeGetCurrent()
 
-    /// Establish CPU tick baseline and immediately sample GPU & Memory so initial UI is populated.
+    private(set) var cpuHistory = MetricRingBuffer(capacity: historyCapacity)
+    private(set) var gpuHistory = MetricRingBuffer(capacity: historyCapacity)
+    private(set) var memoryHistory = MetricRingBuffer(capacity: historyCapacity)
+
+    /// Establish CPU tick baseline and immediately populate GPU & Memory.
     func prime() {
         _ = cpuMonitor.sample()
         let gpu = sampleGPU()
         let (memPct, usedGB, totalGB) = sampleMemory()
+        smoothCPU = 0
+        smoothGPU = gpu
+        hasSmoothed = false
+
         snapshot = SystemSnapshot(
             cpuPercent: 0,
             gpuPercent: gpu,
@@ -33,26 +47,39 @@ final class SystemMonitor {
             memoryUsedGB: usedGB,
             memoryTotalGB: totalGB
         )
-        cpuHistory.append(0)
+        lastSampleTime = CFAbsoluteTimeGetCurrent()
+        // Wait for the first 0.25s real CPU delta before appending to cpuHistory (avoids an artificial 0% startup cliff)
         gpuHistory.append(gpu)
         memoryHistory.append(memPct)
     }
 
     @discardableResult
     func sample() -> SystemSnapshot {
-        let cpu = cpuMonitor.sample()
-        let gpu = sampleGPU()
+        let rawCPU = cpuMonitor.sample()
+        let rawGPU = sampleGPU()
         let (memPct, usedGB, totalGB) = sampleMemory()
 
+        // Light EMA smoothing removes 4 Hz jitter while remaining snappy to spikes
+        if !hasSmoothed {
+            smoothCPU = rawCPU
+            smoothGPU = rawGPU
+            hasSmoothed = true
+        } else {
+            let alpha = 0.48
+            smoothCPU += (rawCPU - smoothCPU) * alpha
+            smoothGPU += (rawGPU - smoothGPU) * alpha
+        }
+
         snapshot = SystemSnapshot(
-            cpuPercent: cpu,
-            gpuPercent: gpu,
+            cpuPercent: smoothCPU,
+            gpuPercent: smoothGPU,
             memoryPercent: memPct,
             memoryUsedGB: usedGB,
             memoryTotalGB: totalGB
         )
-        cpuHistory.append(cpu)
-        gpuHistory.append(gpu)
+        lastSampleTime = CFAbsoluteTimeGetCurrent()
+        cpuHistory.append(smoothCPU)
+        gpuHistory.append(smoothGPU)
         memoryHistory.append(memPct)
         return snapshot
     }

@@ -36,6 +36,11 @@ check(approx(CPUSpeed.frameInterval(cpuPercent: 100), 0.06), "interval cpu100 ->
 check(approx(CPUSpeed.frameInterval(cpuPercent: 50), 0.20), "interval cpu50 -> 0.20")
 check(approx(CPUSpeed.frameInterval(cpuPercent: -10), 0.34), "interval cpu-10 clamped")
 check(approx(CPUSpeed.frameInterval(cpuPercent: 250), 0.06), "interval cpu250 clamped")
+check(approx(CPUSpeed.cyclesPerSecond(cpuPercent: 0), 1.25), "cyclesPerSecond cpu0 -> 1.25")
+check(approx(CPUSpeed.cyclesPerSecond(cpuPercent: 100), 3.60), "cyclesPerSecond cpu100 -> 3.60")
+check(approx(CPUSpeed.cyclesPerSecond(cpuPercent: 50), 2.425), "cyclesPerSecond cpu50 -> 2.425")
+check(approx(CPUSpeed.cyclesPerSecond(cpuPercent: -20), 1.25), "cyclesPerSecond clamped low")
+check(approx(CPUSpeed.cyclesPerSecond(cpuPercent: 300), 3.60), "cyclesPerSecond clamped high")
 
 // MARK: - MetricRingBuffer
 

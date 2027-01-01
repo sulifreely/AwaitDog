@@ -1,7 +1,8 @@
 import AppKit
 import AwaitDogCore
 
-/// Coordinates menu bar status item, keep-awake state machine, animation, live telemetry, menu, and control panel.
+/// Coordinates menu bar status item (16-frame smooth Snoopy), keep-awake assertions,
+/// 4 Hz live system telemetry, dropdown menu, and 60 FPS control panel.
 final class StatusItemController: NSObject, NSMenuDelegate {
     private let statusItem: NSStatusItem
     private let power = PowerAssertionManager()
@@ -14,19 +15,22 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     private var expiryTimer: Timer?
 
     private var sampleTimer: Timer?
-    private var animTimer: Timer?
-    private var frameIndex = 0
+    private var menuBarAnimTimer: Timer?
+    private var menuBarPhase: Double = 0
+    private var lastMenuBarTick: CFAbsoluteTime = CFAbsoluteTimeGetCurrent()
+    private var lastDisplayedFrame: Int = -1
+
     private let runningFrames = DogImageFactory.runningFrames()
-    private let sleepingImage = DogImageFactory.sleepingFrame()
+    private let sleepingFrames = DogImageFactory.sleepingFrames()
 
     override init() {
-        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        statusItem = NSStatusBar.system.statusItem(withLength: 28)
         statusItem.autosaveName = "com.yanguangjie.awaitdog.statusItem"
         statusItem.isVisible = true
         super.init()
 
         if let button = statusItem.button {
-            button.image = sleepingImage
+            button.image = sleepingFrames[0]
             button.imagePosition = .imageOnly
             button.toolTip = "AwaitDog: Sleeping (inactive)"
         }
@@ -51,7 +55,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
     func start(showPanelOnLaunch: Bool) {
         systemMonitor.prime()
-        let t = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
+        let t = Timer(timeInterval: SystemMonitor.sampleInterval, repeats: true) { [weak self] _ in
             guard let self else { return }
             self.systemMonitor.sample()
             self.updateUI()
@@ -60,7 +64,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         sampleTimer = t
 
         updateUI()
-        scheduleNextFrame(immediate: true)
+        startMenuBarSleepBreathing()
 
         if let dir = ProcessInfo.processInfo.environment["AWAITDOG_EXPORT_FRAMES"]
             ?? ProcessInfo.processInfo.environment["AWAKECAT_EXPORT_FRAMES"] {
@@ -70,8 +74,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             showPanel()
         }
         if let panelOut = ProcessInfo.processInfo.environment["AWAITDOG_EXPORT_PANEL"] {
-            // Collect several real samples first so the live curves are clearly visible in the snapshot
-            DispatchQueue.main.asyncAfter(deadline: .now() + 3.2) { [weak self] in
+            // Collect ~4.5s of 4Hz samples (~18 points) so the live curves show rich flowing history
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4.5) { [weak self] in
                 guard let self else { return }
                 self.updateUI()
                 self.panelController.exportSnapshot(to: panelOut)
@@ -87,7 +91,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     func shutdown() {
         expiryTimer?.invalidate()
         sampleTimer?.invalidate()
-        animTimer?.invalidate()
+        stopMenuBarAnimation()
+        panelController.shutdown()
         power.release()
     }
 
@@ -159,9 +164,9 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         } else {
             expiresAt = nil
         }
-        frameIndex = 0
         updateUI()
-        scheduleNextFrame(immediate: true)
+        stopMenuBarAnimation()
+        startMenuBarRunningAnimation()
     }
 
     private func setInactive() {
@@ -170,7 +175,10 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         expiryTimer?.invalidate()
         expiryTimer = nil
         power.release()
-        statusItem.button?.image = sleepingImage
+        stopMenuBarAnimation()
+        lastDisplayedFrame = -1
+        statusItem.button?.image = sleepingFrames[0]
+        startMenuBarSleepBreathing()
         updateUI()
     }
 
@@ -182,25 +190,55 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         updateUI()
     }
 
-    // MARK: - Animation & UI sync
+    // MARK: - Smooth Menu Bar Animations (24 FPS running + gentle 3.2 FPS sleeping breath)
 
-    private func scheduleNextFrame(immediate: Bool) {
-        animTimer?.invalidate()
-        let interval = active ? CPUSpeed.frameInterval(cpuPercent: systemMonitor.snapshot.cpuPercent) : 0.5
-        let delay = immediate ? 0.0 : interval
-        let t = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
-            guard let self else { return }
-            if self.active {
-                self.frameIndex = (self.frameIndex + 1) % self.runningFrames.count
-                self.statusItem.button?.image = self.runningFrames[self.frameIndex]
-            } else {
-                self.statusItem.button?.image = self.sleepingImage
+    private func startMenuBarRunningAnimation() {
+        guard menuBarAnimTimer == nil else { return }
+        lastMenuBarTick = CFAbsoluteTimeGetCurrent()
+        lastDisplayedFrame = -1
+        let timer = Timer(timeInterval: 1.0 / 24.0, repeats: true) { [weak self] _ in
+            guard let self, self.active else { return }
+            let now = CFAbsoluteTimeGetCurrent()
+            let dt = min(0.1, max(0.001, now - self.lastMenuBarTick))
+            self.lastMenuBarTick = now
+
+            let cps = CPUSpeed.cyclesPerSecond(cpuPercent: self.systemMonitor.snapshot.cpuPercent)
+            self.menuBarPhase += dt * cps * 2.0 * Double.pi
+            if self.menuBarPhase >= 2.0 * Double.pi {
+                self.menuBarPhase.formTruncatingRemainder(dividingBy: 2.0 * Double.pi)
             }
-            self.panelController.updateFrame(active: self.active, frameIndex: self.frameIndex)
-            self.scheduleNextFrame(immediate: false)
+
+            let count = self.runningFrames.count
+            let idx = Int((self.menuBarPhase / (2.0 * Double.pi)) * Double(count)) % count
+            if idx != self.lastDisplayedFrame {
+                self.lastDisplayedFrame = idx
+                self.statusItem.button?.image = self.runningFrames[idx]
+            }
         }
-        RunLoop.main.add(t, forMode: .common)
-        animTimer = t
+        RunLoop.main.add(timer, forMode: .common)
+        menuBarAnimTimer = timer
+    }
+
+    private func startMenuBarSleepBreathing() {
+        guard menuBarAnimTimer == nil, !active else { return }
+        lastMenuBarTick = CFAbsoluteTimeGetCurrent()
+        menuBarPhase = 0
+        lastDisplayedFrame = 0
+        // Serene ~3.2 FPS breathing cadence (~2.5s per full calm breath, <0.5% CPU)
+        let timer = Timer(timeInterval: 0.31, repeats: true) { [weak self] _ in
+            guard let self, !self.active else { return }
+            let count = self.sleepingFrames.count
+            let idx = (self.lastDisplayedFrame + 1) % count
+            self.lastDisplayedFrame = idx
+            self.statusItem.button?.image = self.sleepingFrames[idx]
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        menuBarAnimTimer = timer
+    }
+
+    private func stopMenuBarAnimation() {
+        menuBarAnimTimer?.invalidate()
+        menuBarAnimTimer = nil
     }
 
     private func updateUI() {
@@ -226,8 +264,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             active: active,
             mode: mode,
             remainingText: remText,
-            monitor: systemMonitor,
-            frameIndex: frameIndex
+            monitor: systemMonitor
         )
     }
 

@@ -1,17 +1,16 @@
 import AppKit
 import AwaitDogCore
 
-/// Control panel shown when launching or reopening AwaitDog.app.
-/// Displays keep-awake controls plus real-time CPU, GPU, and Memory numbers & 60s curves.
-/// Closing this window keeps AwaitDog running in the Dock and menu bar; click Quit to exit completely.
-final class ControlPanelController: NSObject {
+/// 60 FPS Control Panel shown when launching or reopening AwaitDog.app.
+/// Runs a display-rate 60 FPS animation loop ONLY while visible (auto-stops when closed for zero background overhead).
+final class ControlPanelController: NSObject, NSWindowDelegate {
     var onEnable: ((Int?) -> Void)?
     var onDisable: (() -> Void)?
     var onModeChange: ((AwakeMode) -> Void)?
     var onQuit: (() -> Void)?
 
     private let panel: NSPanel
-    private let dogView = NSImageView()
+    private let snoopyView = SnoopyCanvasView(frame: .zero)
     private let statusLabel = NSTextField(labelWithString: "")
     private let detailLabel = NSTextField(labelWithString: "")
     private let toggleButton = NSButton(title: "", target: nil, action: nil)
@@ -37,11 +36,11 @@ final class ControlPanelController: NSObject {
     )
 
     private var currentActive = false
-    private let panelRunningFrames = (0..<5).map { DogImageFactory.panelDogImage(active: true, frameIndex: $0) }
-    private let panelSleepingImage = DogImageFactory.panelDogImage(active: false, frameIndex: 0)
+    private var displayTimer: Timer?
+    private var lastTickTime: CFAbsoluteTime = CFAbsoluteTimeGetCurrent()
 
     private static let panelWidth: CGFloat = 360
-    private static let panelHeight: CGFloat = 472
+    private static let panelHeight: CGFloat = 478
 
     override init() {
         panel = NSPanel(
@@ -53,6 +52,7 @@ final class ControlPanelController: NSObject {
         super.init()
 
         panel.title = "AwaitDog"
+        panel.delegate = self
         panel.isFloatingPanel = false
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
@@ -85,19 +85,26 @@ final class ControlPanelController: NSObject {
         }
         NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
+        startDisplayLoop()
+    }
+
+    func shutdown() {
+        stopDisplayLoop()
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        stopDisplayLoop()
     }
 
     func update(
         active: Bool,
         mode: AwakeMode,
         remainingText: String?,
-        monitor: SystemMonitor,
-        frameIndex: Int
+        monitor: SystemMonitor
     ) {
         currentActive = active
-        dogView.image = active
-            ? panelRunningFrames[frameIndex % panelRunningFrames.count]
-            : panelSleepingImage
+        let snap = monitor.snapshot
+        snoopyView.setState(active: active, cpuPercent: snap.cpuPercent)
 
         if active {
             if let rem = remainingText {
@@ -119,32 +126,27 @@ final class ControlPanelController: NSObject {
         case .displayOnly: modeControl.selectedSegment = 2
         }
 
-        let snap = monitor.snapshot
         cpuCard.update(
             values: monitor.cpuHistory.values,
             capacity: monitor.cpuHistory.capacity,
-            primaryText: String(format: "%.0f%%", snap.cpuPercent),
+            sampleInterval: SystemMonitor.sampleInterval,
+            lastSampleTime: monitor.lastSampleTime,
             secondaryText: String(format: "Peak %.0f%%", monitor.cpuHistory.peak)
         )
         gpuCard.update(
             values: monitor.gpuHistory.values,
             capacity: monitor.gpuHistory.capacity,
-            primaryText: String(format: "%.0f%%", snap.gpuPercent),
+            sampleInterval: SystemMonitor.sampleInterval,
+            lastSampleTime: monitor.lastSampleTime,
             secondaryText: String(format: "Peak %.0f%%", monitor.gpuHistory.peak)
         )
         memCard.update(
             values: monitor.memoryHistory.values,
             capacity: monitor.memoryHistory.capacity,
-            primaryText: String(format: "%.0f%%", snap.memoryPercent),
+            sampleInterval: SystemMonitor.sampleInterval,
+            lastSampleTime: monitor.lastSampleTime,
             secondaryText: String(format: "%.1f / %.0f GB", snap.memoryUsedGB, snap.memoryTotalGB)
         )
-    }
-
-    func updateFrame(active: Bool, frameIndex: Int) {
-        guard panel.isVisible else { return }
-        dogView.image = active
-            ? panelRunningFrames[frameIndex % panelRunningFrames.count]
-            : panelSleepingImage
     }
 
     /// Render the control panel content view to a PNG file for visual verification.
@@ -176,7 +178,35 @@ final class ControlPanelController: NSObject {
         try? png.write(to: URL(fileURLWithPath: path))
     }
 
-    // MARK: - UI Layout (top-down coordinates converted to bottom-left AppKit Y)
+    // MARK: - 60 FPS Display Loop (active only while panel is open)
+
+    private func startDisplayLoop() {
+        guard displayTimer == nil else { return }
+        lastTickTime = CFAbsoluteTimeGetCurrent()
+        let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            guard self.panel.isVisible else {
+                self.stopDisplayLoop()
+                return
+            }
+            let now = CFAbsoluteTimeGetCurrent()
+            let dt = now - self.lastTickTime
+            self.lastTickTime = now
+            self.snoopyView.tick(dt: dt)
+            self.cpuCard.tick(dt: dt)
+            self.gpuCard.tick(dt: dt)
+            self.memCard.tick(dt: dt)
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        displayTimer = timer
+    }
+
+    private func stopDisplayLoop() {
+        displayTimer?.invalidate()
+        displayTimer = nil
+    }
+
+    // MARK: - UI Layout
 
     private func buildUI() {
         let w = Self.panelWidth
@@ -185,27 +215,26 @@ final class ControlPanelController: NSObject {
         let innerW = w - pad * 2
 
         let root = NSView(frame: NSRect(x: 0, y: 0, width: w, height: h))
+        root.wantsLayer = true
         panel.contentView = root
 
-        // 1. Header: Snoopy animation + status
-        dogView.frame = NSRect(x: pad, y: h - 82, width: 68, height: 68)
-        dogView.imageScaling = .scaleProportionallyUpOrDown
-        dogView.image = panelSleepingImage
-        root.addSubview(dogView)
+        // 1. Header: 60 FPS Snoopy canvas + status
+        snoopyView.frame = NSRect(x: pad, y: h - 84, width: 70, height: 70)
+        root.addSubview(snoopyView)
 
-        statusLabel.frame = NSRect(x: pad + 78, y: h - 44, width: innerW - 78, height: 22)
+        statusLabel.frame = NSRect(x: pad + 80, y: h - 44, width: innerW - 80, height: 22)
         statusLabel.font = .systemFont(ofSize: 15, weight: .semibold)
         statusLabel.lineBreakMode = .byTruncatingTail
         root.addSubview(statusLabel)
 
-        detailLabel.frame = NSRect(x: pad + 78, y: h - 66, width: innerW - 78, height: 18)
+        detailLabel.frame = NSRect(x: pad + 80, y: h - 66, width: innerW - 80, height: 18)
         detailLabel.font = .systemFont(ofSize: 12)
         detailLabel.textColor = .secondaryLabelColor
         detailLabel.lineBreakMode = .byTruncatingTail
         root.addSubview(detailLabel)
 
         // 2. Keep-Awake Controls
-        toggleButton.frame = NSRect(x: pad, y: h - 122, width: innerW, height: 32)
+        toggleButton.frame = NSRect(x: pad, y: h - 124, width: innerW, height: 32)
         toggleButton.bezelStyle = .rounded
         toggleButton.keyEquivalent = "\r"
         toggleButton.target = self
@@ -219,38 +248,38 @@ final class ControlPanelController: NSObject {
             let b = NSButton(title: title, target: self, action: #selector(didClickPreset(_:)))
             b.tag = secs
             b.bezelStyle = .rounded
-            b.frame = NSRect(x: pad + CGFloat(i) * (btnW + gap), y: h - 158, width: btnW, height: 28)
+            b.frame = NSRect(x: pad + CGFloat(i) * (btnW + gap), y: h - 160, width: btnW, height: 28)
             root.addSubview(b)
         }
 
-        modeControl.frame = NSRect(x: pad, y: h - 194, width: innerW, height: 26)
+        modeControl.frame = NSRect(x: pad, y: h - 196, width: innerW, height: 26)
         modeControl.segmentStyle = .rounded
         modeControl.target = self
         modeControl.action = #selector(didChangeMode)
         modeControl.selectedSegment = 0
         root.addSubview(modeControl)
 
-        // 3. Live System Monitor Section (CPU / GPU / Memory cards with 60s curves)
-        let sepTop = NSBox(frame: NSRect(x: pad, y: h - 208, width: innerW, height: 1))
+        // 3. Live System Monitor Section (60 FPS scrolling curves)
+        let sepTop = NSBox(frame: NSRect(x: pad, y: h - 210, width: innerW, height: 1))
         sepTop.boxType = .separator
         root.addSubview(sepTop)
 
         let sectionLabel = NSTextField(labelWithString: "LIVE MONITOR · 60s")
-        sectionLabel.frame = NSRect(x: pad, y: h - 230, width: innerW, height: 16)
+        sectionLabel.frame = NSRect(x: pad, y: h - 232, width: innerW, height: 16)
         sectionLabel.font = .systemFont(ofSize: 10.5, weight: .semibold)
         sectionLabel.textColor = .secondaryLabelColor
         root.addSubview(sectionLabel)
 
-        let cardH: CGFloat = 58
+        let cardH: CGFloat = 60
         let cardGap: CGFloat = 8
-        cpuCard.frame = NSRect(x: pad, y: h - 236 - cardH, width: innerW, height: cardH)
-        gpuCard.frame = NSRect(x: pad, y: h - 236 - cardH * 2 - cardGap, width: innerW, height: cardH)
-        memCard.frame = NSRect(x: pad, y: h - 236 - cardH * 3 - cardGap * 2, width: innerW, height: cardH)
+        cpuCard.frame = NSRect(x: pad, y: h - 238 - cardH, width: innerW, height: cardH)
+        gpuCard.frame = NSRect(x: pad, y: h - 238 - cardH * 2 - cardGap, width: innerW, height: cardH)
+        memCard.frame = NSRect(x: pad, y: h - 238 - cardH * 3 - cardGap * 2, width: innerW, height: cardH)
         root.addSubview(cpuCard)
         root.addSubview(gpuCard)
         root.addSubview(memCard)
 
-        // 4. Footer: hint + Quit
+        // 4. Footer
         let sepBottom = NSBox(frame: NSRect(x: pad, y: 42, width: innerW, height: 1))
         sepBottom.boxType = .separator
         root.addSubview(sepBottom)

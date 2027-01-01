@@ -1,7 +1,7 @@
 import Foundation
 
 /// Shared version string for AwaitDog GUI and CLI.
-public let awaitDogVersion = "1.1.0"
+public let awaitDogVersion = "1.2.0"
 
 /// Keep-awake assertion mode.
 public enum AwakeMode: String, Codable, Equatable, CaseIterable {
@@ -207,14 +207,23 @@ public enum DurationParser {
     }
 }
 
-/// RunCat-style speed mapping: higher CPU -> shorter animation frame interval.
+/// RunCat-style speed mapping: higher CPU -> faster stride cadence.
 public enum CPUSpeed {
     public static let minInterval: TimeInterval = 0.06
     public static let maxInterval: TimeInterval = 0.34
 
+    public static let minCyclesPerSecond: Double = 1.25
+    public static let maxCyclesPerSecond: Double = 3.60
+
     public static func frameInterval(cpuPercent: Double) -> TimeInterval {
         let clamped = min(100, max(0, cpuPercent))
         return min(maxInterval, max(minInterval, 0.34 - clamped * 0.0028))
+    }
+
+    /// Continuous stride frequency (full run cycles per second) for 60 FPS phase-driven animation.
+    public static func cyclesPerSecond(cpuPercent: Double) -> Double {
+        let t = min(100.0, max(0.0, cpuPercent)) / 100.0
+        return minCyclesPerSecond + t * (maxCyclesPerSecond - minCyclesPerSecond)
     }
 }
 
